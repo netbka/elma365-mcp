@@ -29,7 +29,7 @@ try {
     JSON.stringify(
       {
         name: "@svoi/elma365-employee-mcp",
-        version: "0.1.0",
+        version: "0.2.0",
         private: true,
         type: "module",
         license: "MIT",

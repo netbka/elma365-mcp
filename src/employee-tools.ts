@@ -20,6 +20,13 @@ type Row = z.infer<typeof record>;
 const config = z.object({ userId: uuid, token: z.string().min(1).regex(/^\S+$/), url: z.string().url() });
 export type EmployeeConfig = z.input<typeof config>;
 const catalog = "app/contract_management/contracts";
+// contract_management/contracts defines under_approval as status 2 in the deployed solution.
+const approvalCode = "under_approval";
+const updateRange = z.object({
+  from: z.string().datetime().optional(),
+  before: z.string().datetime().optional(),
+}).strict().refine(bounds => Boolean(bounds.from || bounds.before) &&
+  !(bounds.from && bounds.before && Date.parse(bounds.from) >= Date.parse(bounds.before)));
 class ElmaError extends Error {}
 
 function invalidResponse(): never {
@@ -68,6 +75,14 @@ function owned(c: Row, userId: string): boolean {
   return id(c.__createdBy) === userId || ids(c.responsible).includes(userId);
 }
 
+function underApproval(status: unknown): boolean {
+  const parsed = record.safeParse(status);
+  if (!parsed.success) return false;
+  const value = parsed.data;
+  if (typeof value.code === "string") return value.code === approvalCode;
+  return value.status === 2 || value.status === approvalCode;
+}
+
 function latestDecision(table: unknown): { date: string; resolution: string } | null {
   const parsed = record.safeParse(table);
   if (!parsed.success || !Array.isArray(parsed.data.rows)) return null;
@@ -95,7 +110,7 @@ function contract(c: Row) {
     id: id(c.__id) ?? invalidResponse(),
     name: str(c.__name) ?? "",
     number: str(c.contract_number),
-    status: status.success ? str(status.data.status) : null,
+    status: underApproval(c.__status) ? "На согласовании" : status.success ? str(status.data.status) : null,
     updatedAt: str(c.__updatedAt),
     version: null,
     lastDecision: latestDecision(c.approval_table),
@@ -132,7 +147,7 @@ export function employeeServer(settings: EmployeeConfig, transport: typeof fetch
     base.hash
   )
     throw new Error("ELMA_EMPLOYEE_CONFIG_INVALID");
-  const server = new McpServer({ name: "elma365-employee", version: "0.1.0" });
+  const server = new McpServer({ name: "elma365-employee", version: "0.2.0" });
 
   async function read(path: string, body?: Row) {
     const response = await transport(base.origin + "/pub/v1/" + path, {
@@ -230,28 +245,37 @@ export function employeeServer(settings: EmployeeConfig, transport: typeof fetch
 
   server.tool(
     "list_my_contracts",
-    "Договоры автора или ответственного. Поиск по точному номеру.",
+    "Договоры автора или ответственного. Отбор по статусу согласования, точному номеру и дате обновления.",
     {
       ...page,
       number: z.string().trim().min(1).max(200).optional(),
+      underApproval: z.boolean().optional(),
+      updated: updateRange.optional(),
     },
-    async ({ from, size, number }) =>
+    async ({ from, size, number, underApproval: onlyApprovals, updated }) =>
       reply(async () => {
         const mine = { or: [{ tf: { __createdBy: userId } }, { tf: { responsible: userId } }] };
-        const filter =
-          number === undefined
-            ? mine
-            : { and: [mine, { eq: [{ field: "contract_number" }, { const: number }] }] };
+        const conditions: Row[] = [mine];
+        if (number !== undefined) conditions.push({ eq: [{ field: "contract_number" }, { const: number }] });
+        if (updated?.from) conditions.push({ gte: [{ field: "__updatedAt" }, { const: updated.from }] });
+        if (updated?.before) conditions.push({ lt: [{ field: "__updatedAt" }, { const: updated.before }] });
         const result = await read(catalog + "/list", {
           active: true,
           from,
           size,
-          filter,
-          sortExpressions: [{ field: "__id", ascending: true }],
+          filter: conditions.length === 1 ? mine : { and: conditions },
+          ...(onlyApprovals ? { statusCode: [approvalCode] } : {}),
+          sortExpressions: [{ field: "__updatedAt", ascending: false }, { field: "__id", ascending: true }],
         });
         return pageResult(result, from, size, (r) => {
           if (!owned(r, userId)) throw new ElmaError("ELMA_ACCESS_DENIED");
           if (number !== undefined && r.contract_number !== number) return invalidResponse();
+          if (onlyApprovals && !underApproval(r.__status)) return invalidResponse();
+          if (updated) {
+            const time = Date.parse(str(r.__updatedAt) ?? "");
+            if (!Number.isFinite(time) || (updated.from && time < Date.parse(updated.from)) ||
+                (updated.before && time >= Date.parse(updated.before))) return invalidResponse();
+          }
           return contract(r);
         });
       }),

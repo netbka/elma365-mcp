@@ -130,6 +130,39 @@ describe("employee read profile", () => {
       await s.close();
     }
   });
+  it("filters the whole personal catalog by approval and a half-open range before pagination", async () => {
+    const from = "2026-11-01T00:00:00.000Z", before = "2026-11-08T00:00:00.000Z";
+    const item = { __id: doc, responsible: [actor], __status: { status: 2 }, __updatedAt: from };
+    const s = await session((path, body) => {
+      expect(path).toBe(catalog + "/list");
+      expect(body.statusCode).toEqual(["under_approval"]);
+      expect(body.filter.and).toEqual([
+        { or: [{ tf: { __createdBy: actor } }, { tf: { responsible: actor } }] },
+        { gte: [{ field: "__updatedAt" }, { const: from }] },
+        { lt: [{ field: "__updatedAt" }, { const: before }] },
+      ]);
+      expect(body.sortExpressions.at(-1)).toEqual({ field: "__id", ascending: true });
+      return { result: { result: [item], total: 8 } };
+    });
+    const args = { from: 7, size: 1, underApproval: true, updated: { from, before } };
+    try {
+      const page = await s.call("list_my_contracts", args);
+      expect(page.total).toBe(8);
+      expect(page.nextFrom).toBeNull();
+      expect(page.items[0].status).toBe("На согласовании");
+      item.__status.status = 3;
+      expect(await s.call("list_my_contracts", args)).toEqual({ error: "ELMA_RESPONSE_INVALID" });
+      item.__status.status = 2;
+      item.__updatedAt = before;
+      expect(await s.call("list_my_contracts", args)).toEqual({ error: "ELMA_RESPONSE_INVALID" });
+      item.__updatedAt = "";
+      expect(await s.call("list_my_contracts", args)).toEqual({ error: "ELMA_RESPONSE_INVALID" });
+      expect((await s.call("list_my_contracts", { updated: { from: before, before: from } })).error).toBeTruthy();
+      expect(s.calls).toHaveLength(4);
+    } finally {
+      await s.close();
+    }
+  });
   it("returns the attached file version, latest dated decision and names limited to active performers", async () => {
     let deniedFile = false;
     const s = await session((path, b) => {
