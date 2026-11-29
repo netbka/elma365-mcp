@@ -9,11 +9,8 @@ export const getAppItemsSchema = z.object({
 });
 
 export async function handleGetAppItems(params: z.infer<typeof getAppItemsSchema>): Promise<string> {
-  const queryParams: Record<string, string> = {};
-  if (params.from !== undefined) queryParams.from = String(params.from);
-  if (params.size !== undefined) queryParams.size = String(params.size);
-
-  const result = await elmaRequest("GET", `app/${params.namespace}/${params.code}/list`, undefined, queryParams);
+  const query = JSON.stringify({ from: params.from, size: params.size });
+  const result = await elmaRequest("GET", `app/${params.namespace}/${params.code}/list`, undefined, { query });
   return JSON.stringify(result, null, 2);
 }
 
