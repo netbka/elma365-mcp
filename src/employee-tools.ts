@@ -147,7 +147,7 @@ export function employeeServer(settings: EmployeeConfig, transport: typeof fetch
     base.hash
   )
     throw new Error("ELMA_EMPLOYEE_CONFIG_INVALID");
-  const server = new McpServer({ name: "elma365-employee", version: "0.2.0" });
+  const server = new McpServer({ name: "elma365-employee", version: "0.3.0" });
 
   async function read(path: string, body?: Row) {
     const response = await transport(base.origin + "/pub/v1/" + path, {
@@ -193,17 +193,26 @@ export function employeeServer(settings: EmployeeConfig, transport: typeof fetch
     }
   }
 
-  async function fileVersion(files: unknown): Promise<string | null> {
-    if (!Array.isArray(files) || files.length !== 1) return null;
-    const fileId = id(files[0]);
-    if (!fileId) return null;
-    const result = await optionalRead("disk/file/" + fileId);
+  async function fileInfo(fileId: string) {
+    const result = await optionalRead("disk/file/" + fileId).catch(() => null);
     if (!result) return null;
     const f = row(result.file);
     if (id(f.__id) !== fileId) return invalidResponse();
-    return typeof f.version === "number" && Number.isSafeInteger(f.version) && f.version >= 0
-      ? String(f.version)
-      : null;
+    return { name: str(f.__name) ?? str(f.name) ?? str(f.originalName),
+      version: typeof f.version === "number" && Number.isSafeInteger(f.version) && f.version >= 0 ? String(f.version) : null };
+  }
+
+  async function statusLabel(raw: unknown, fallback: string | null): Promise<string | null> {
+    const value = record.safeParse(raw);
+    if (!value.success || underApproval(raw)) return fallback;
+    const { status, code } = value.data;
+    if (typeof status !== "number" && typeof code !== "string") return fallback;
+    // Resolve the tenant's current status label; inaccessible metadata must not conceal an accessible card.
+    const settings = await optionalRead(catalog + "/settings/status").catch(() => null);
+    if (!Array.isArray(settings?.statusItems)) return fallback;
+    const matches = settings.statusItems.filter(s => s && (typeof status !== "number" || s.id === status) &&
+      (typeof code !== "string" || s.code === code));
+    return matches.length === 1 ? str(matches[0].name) ?? fallback : fallback;
   }
 
   async function performerNames(tasks: ReturnType<typeof task>[]): Promise<Record<string, string>> {
@@ -295,10 +304,17 @@ export function employeeServer(settings: EmployeeConfig, transport: typeof fetch
           !(owned(c, userId) || view.tasks.some((t) => t.performers.includes(userId)))
         )
           throw new ElmaError("ELMA_ACCESS_DENIED");
-        const [version, names] = await Promise.all([fileVersion(c.__file), performerNames(view.tasks)]);
+        const main = Array.isArray(c.contract_file) && c.contract_file.length === 1 && id(c.contract_file[0]);
+        const attached = [...new Set(ids(c.additional_documents))];
+        const [file, attachments, names, status] = await Promise.all([
+          main ? fileInfo(main) : null, Promise.all(attached.slice(0, 5).map(fileInfo)), performerNames(view.tasks),
+          statusLabel(c.__status, view.status),
+        ]);
         return {
           ...view,
-          version,
+          status,
+          version: file?.version ?? null,
+          attachments: { total: attached.length, items: attachments.filter(f => f !== null) },
           tasks: view.tasks.map((t) => ({
             ...t,
             performerNames: Object.fromEntries(

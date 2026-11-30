@@ -172,7 +172,10 @@ describe("employee read profile", () => {
             __id: doc,
             __version: 99,
             __createdBy: actor,
-            __file: [file],
+            __file: [exit],
+            contract_file: [file],
+            additional_documents: [processId, taskId, processId],
+            __status: { status: 3, code: "under_revision" },
             approval_table: {
               rows: [
                 { resolution: "Later", date: "2026-11-25" },
@@ -185,6 +188,9 @@ describe("employee read profile", () => {
         };
       if (path === "/pub/v1/disk/file/" + file)
         return deniedFile ? new Response(null, { status: 403 }) : { file: { __id: file, version: 3 } };
+      if (path === "/pub/v1/disk/file/" + processId) return { file: { __id: processId, __name: "Приложение", version: 2 } };
+      if (path === "/pub/v1/disk/file/" + taskId) return new Response(null, { status: 403 });
+      if (path === catalog + "/settings/status") return { statusItems: [{ id: 3, code: "under_revision", name: "На доработке" }] };
       expect(path).toBe("/pub/v1/user/list");
       expect(b.ids).toEqual([actor]);
       return {
@@ -196,6 +202,9 @@ describe("employee read profile", () => {
     try {
       const x = await s.call("get_contract", { id: doc });
       expect(x.version).toBe("3");
+      expect(x.status).toBe("На доработке");
+      expect(x.attachments).toEqual({ total: 2, items: [{ name: "Приложение", version: "2" }] });
+      expect(s.calls).not.toContain("/pub/v1/disk/file/" + exit);
       expect(x.tasks).toHaveLength(1);
       expect(x.lastDecision).toEqual({ date: "2026-11-25", resolution: "Later" });
       expect(x.tasks[0].performerNames).toEqual({ [actor]: "Test Actor" });
@@ -205,6 +214,20 @@ describe("employee read profile", () => {
     } finally {
       await s.close();
     }
+  });
+  it("does not resolve system files, or files on an inaccessible card", async () => {
+    let owner = actor;
+    const s = await session(path => {
+      expect(path).toBe(catalog + "/" + doc + "/get");
+      return { item: { __id: doc, __createdBy: owner, __file: [file],
+        ...(owner === colleague ? { contract_file: [file], additional_documents: [processId] } : {}) } };
+    });
+    try {
+      expect((await s.call("get_contract", { id: doc })).version).toBeNull();
+      owner = colleague;
+      expect((await s.call("get_contract", { id: doc })).error).toBe("ELMA_ACCESS_DENIED");
+      expect(s.calls).toEqual([catalog + "/" + doc + "/get", catalog + "/" + doc + "/get"]);
+    } finally { await s.close(); }
   });
   it("rechecks assignment before task exits or process detail", async () => {
     let current = actor;

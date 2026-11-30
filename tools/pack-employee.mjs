@@ -13,7 +13,7 @@ const stage = await mkdtemp(join(tmpdir(), "elma-employee-"));
 try {
   await mkdir(join(stage, "dist"));
   await mkdir(target, { recursive: true });
-  for (const name of ["employee.js", "employee-tools.js"]) {
+  for (const name of ["employee.js", "employee-tools.js", "employee-documents.js", "employee-document-tools.js"]) {
     const js = await readFile(join(root, "dist", name), "utf8");
     await writeFile(
       join(stage, "dist", name),
@@ -29,11 +29,12 @@ try {
     JSON.stringify(
       {
         name: "@svoi/elma365-employee-mcp",
-        version: "0.2.0",
+        version: "0.3.0",
         private: true,
         type: "module",
         license: "MIT",
         main: "dist/employee.js",
+        exports: { ".": "./dist/employee.js", "./dev2-documents": "./dist/employee-documents.js" },
         engines: { node: ">=22" },
         dependencies: Object.fromEntries(
           ["@modelcontextprotocol/sdk", "zod"].map((name) => [
