@@ -46,7 +46,7 @@ export function dev2DocumentServer(config: DocumentConfig, transport: typeof fet
       !z.string().uuid().safeParse(config.userId).success || !/^[\x21-\x7e]+$/.test(config.token)) {
     throw new Error("ELMA_DOCUMENT_CONFIG_INVALID");
   }
-  const server = new McpServer({ name: "elma365-personal-dev2-documents", version: "0.3.0" });
+  const server = new McpServer({ name: "elma365-personal-dev2-documents", version: "0.4.0" });
   let pending: { transferId: string; name: string; body: Uint8Array<ArrayBuffer>; offset: number } | undefined;
   const startedTransfers = new Set<string>();
   server.tool("stage_document_file_part", "Передать очередную часть файла. Когда все части получены, загрузить файл во временное хранилище ELMA DEV2.",

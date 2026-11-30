@@ -20,6 +20,24 @@ type Row = z.infer<typeof record>;
 const config = z.object({ userId: uuid, token: z.string().min(1).regex(/^\S+$/), url: z.string().url() });
 export type EmployeeConfig = z.input<typeof config>;
 const catalog = "app/contract_management/contracts";
+const registers = {
+  incoming: { app: "correspondence_all/incoming_letters", numbers: ["incoming_number"], date: "date_of_registration" },
+  outgoing: { app: "correspondence_all/outgoing_letters", numbers: ["outgoing_number"], date: "date_registration" },
+  power: { app: "procuratory/procuratory", numbers: ["registration_number"], date: "date_of_issue" },
+  counterparty: { app: "_clients/_companies", numbers: ["_inn"], date: "__statusChangedAt" },
+  bond: { app: "bonds/bond_issue", numbers: ["depository_issue_code", "issue_registration_number"], date: "date_of_registration" },
+  addendum: { app: "contract_management/additional_docs", numbers: ["registration_number"], date: "date_of_conclusion" },
+} as const;
+type Register = keyof typeof registers;
+const numberArg = z.string().trim().min(1).max(120).regex(/^[\p{L}\p{N}№#][\p{L}\p{N} ./()№#_–—-]*$/u);
+const bondArg = z.string().trim().min(1).max(64).regex(/^[a-zа-яё0-9][a-zа-яё0-9./_–—-]*$/iu);
+function selected(...fields: string[]) {
+  return Object.fromEntries(fields.map(field => [field, true]));
+}
+function dateValue(value: unknown): string | null {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}(?:T[0-9:.+Z-]+)?$/.test(value) &&
+    Number.isFinite(Date.parse(value)) ? value : null;
+}
 // contract_management/contracts defines under_approval as status 2 in the deployed solution.
 const approvalCode = "under_approval";
 const updateRange = z.object({
@@ -73,6 +91,11 @@ function task(value: unknown) {
 
 function owned(c: Row, userId: string): boolean {
   return id(c.__createdBy) === userId || ids(c.responsible).includes(userId);
+}
+
+function activeAssignment(c: Row, userId: string): boolean {
+  return Array.isArray(c.__tasks) && c.__tasks.some(t => t &&
+    ["assignment", "in_progress"].includes(t.state ?? t.status) && ids(t.performers).includes(userId));
 }
 
 function underApproval(status: unknown): boolean {
@@ -147,7 +170,7 @@ export function employeeServer(settings: EmployeeConfig, transport: typeof fetch
     base.hash
   )
     throw new Error("ELMA_EMPLOYEE_CONFIG_INVALID");
-  const server = new McpServer({ name: "elma365-employee", version: "0.3.0" });
+  const server = new McpServer({ name: "elma365-employee", version: "0.4.0" });
 
   async function read(path: string, body?: Row) {
     const response = await transport(base.origin + "/pub/v1/" + path, {
@@ -215,9 +238,8 @@ export function employeeServer(settings: EmployeeConfig, transport: typeof fetch
     return matches.length === 1 ? str(matches[0].name) ?? fallback : fallback;
   }
 
-  async function performerNames(tasks: ReturnType<typeof task>[]): Promise<Record<string, string>> {
+  async function userNames(requested: string[]): Promise<Record<string, string>> {
     const names: Record<string, string> = {};
-    const requested = [...new Set(tasks.flatMap((t) => t.performers))];
     for (let start = 0; start < requested.length; start += 50) {
       const batch = requested.slice(start, start + 50);
       const result = await optionalRead("user/list", { ids: batch, from: 0, size: batch.length });
@@ -236,6 +258,105 @@ export function employeeServer(settings: EmployeeConfig, transport: typeof fetch
     }
     return names;
   }
+
+  function checkContract(c: Row, expected: string) {
+    if (id(c.__id) !== expected || c.__deletedAt || !(owned(c, userId) || activeAssignment(c, userId)))
+      throw new ElmaError("ELMA_ACCESS_DENIED");
+  }
+
+  async function personalContractFields(contractId: string, ...extra: string[]) {
+    const response = await read(catalog + "/list", { active: true, ids: [contractId], from: 0, size: 1,
+      fields: selected("__id", "__deletedAt", "__createdBy", "responsible", "__tasks", ...extra) });
+    const found = pageResult(response, 0, 1, c => c);
+    if (found.total !== 1 || found.items.length !== 1) throw new ElmaError("ELMA_ACCESS_DENIED");
+    checkContract(found.items[0], contractId);
+    return found.items[0];
+  }
+
+  async function registerPage(kind: Register, from: number, size: number, query?: string, parent?: string) {
+    const spec = registers[kind];
+    const filters: Row[] = [];
+    const fields = ["__id", "__deletedAt", spec.date, ...spec.numbers];
+    if (kind !== "bond") fields.push("__status");
+    if (kind === "power") {
+      fields.push("__createdBy", "__tasks_performers", "__tasks");
+      filters.push({ or: [{ tf: { __createdBy: userId } }, { tf: { __tasks_performers: userId } }] });
+    }
+    if (kind === "counterparty") fields.push("counterparty_type");
+    if (kind === "addendum") {
+      if (!parent) return invalidResponse();
+      await personalContractFields(parent);
+      fields.push("related_contract");
+      filters.push({ tf: { related_contract: parent } });
+    }
+    if (query !== undefined) {
+      const exact = spec.numbers.map(field => ({ eq: [{ field }, { const: query }] }));
+      filters.push(exact.length === 1 ? exact[0] : { or: exact });
+    }
+    if (!filters.length) return invalidResponse();
+    const path = "app/" + spec.app;
+    const data = await read(path + "/list", { active: true, from, size, fields: selected(...fields),
+      filter: filters.length === 1 ? filters[0] : { and: filters },
+      sortExpressions: [{ field: "__id", ascending: true }] });
+    const result = pageResult(data, from, size, r => {
+      if (r.__deletedAt || (kind === "power" && id(r.__createdBy) !== userId &&
+          !(ids(r.__tasks_performers).includes(userId) && activeAssignment(r, userId))) ||
+          (parent && !ids(r.related_contract).includes(parent))) throw new ElmaError("ELMA_ACCESS_DENIED");
+      if (query !== undefined && !spec.numbers.some(field => r[field] === query)) return invalidResponse();
+      if (kind === "counterparty" && Array.isArray(r.counterparty_type) && r.counterparty_type.some(t =>
+        t && ["natural_person", "individual_entrepreneur", "self_employed"].includes(t.code))) return invalidResponse();
+      return { id: id(r.__id) ?? invalidResponse(), number: query ?? str(r[spec.numbers[0]]),
+        date: dateValue(r[spec.date]), rawStatus: r.__status };
+    });
+    if (result.items.length && from + result.items.length > result.total) return invalidResponse();
+    const settings = kind !== "bond" && result.items.some(r => r.rawStatus) ?
+      await optionalRead(path + "/settings/status").catch(() => null) : null;
+    const statuses = Array.isArray(settings?.statusItems) ? settings.statusItems : [];
+    const items = result.items.map(({ rawStatus, ...r }) => {
+      const s = record.safeParse(rawStatus);
+      const value = s.success ? s.data : {};
+      const matches = typeof value.status !== "number" && typeof value.code !== "string" ? [] :
+        statuses.filter(v => v && (typeof value.status !== "number" || v.id === value.status) &&
+          (typeof value.code !== "string" || v.code === value.code) &&
+          (!value.groupId || !v.groupId || v.groupId === value.groupId));
+      return { ...r, status: matches.length === 1 ? str(matches[0].name) : null };
+    });
+    return { ...result, items };
+  }
+
+  server.tool("find_registered_letters", "Registered correspondence by its exact internal registration number.",
+    { ...page, direction: z.enum(["incoming", "outgoing"]), number: numberArg },
+    async ({ direction, number, from, size }) => reply(() => registerPage(direction, from, size, number)));
+  server.tool("list_my_powers", "Powers of attorney created by me or with a current task assigned to me.",
+    { ...page, number: numberArg.optional() },
+    async ({ number, from, size }) => reply(() => registerPage("power", from, size, number)));
+  server.tool("find_legal_counterparty", "Accessible corporate counterparty by exact ten-digit corporate INN.",
+    { ...page, inn: z.string().trim().regex(/^\d{10}$/) },
+    async ({ inn, from, size }) => reply(() => registerPage("counterparty", from, size, inn)));
+  server.tool("find_bond_issue", "Accessible issue by exact depository code (ISIN) or registration number.",
+    { ...page, code: bondArg }, async ({ code, from, size }) => reply(() => registerPage("bond", from, size,
+      /^[a-z]{2}[a-z0-9]{9}[0-9]$/i.test(code) ? code.toUpperCase() : code)));
+  server.tool("list_contract_addenda", "Accessible addenda explicitly linked to the personal contract.",
+    { ...page, ...idArg }, async ({ id, from, size }) => reply(() => registerPage("addendum", from, size, undefined, id)));
+  server.tool("list_contract_decisions", "Recorded approval decisions on a personal contract, newest dated entries first.",
+    { ...page, ...idArg }, async ({ id, from, size }) => reply(async () => {
+      const c = await personalContractFields(id, "approval_table");
+      const table = record.safeParse(c.approval_table);
+      if (!table.success || !Array.isArray(table.data.rows)) return invalidResponse();
+      const rows = table.data.rows.map(r => row(r)).map(r => ({ r, date: dateValue(r.date) }));
+      rows.sort((a, b) => (b.date ? Date.parse(b.date) : -Infinity) - (a.date ? Date.parse(a.date) : -Infinity));
+      const slice = rows.slice(from, from + size);
+      const actors = [...new Set(slice.flatMap(({ r }) => ids(r.user)))];
+      if (actors.length > 50) return invalidResponse();
+      const names = await userNames(actors);
+      const items = slice.map(({ r, date }) => {
+        const users = ids(r.user);
+        return { date, resolution: str(r.resolution), isMine: users.includes(userId),
+          actorNames: users.flatMap(user => names[user] ? [names[user]] : []), hasComment: Boolean(str(r.comment)),
+          round: typeof r.agreement_circle === "number" && Number.isSafeInteger(r.agreement_circle) ? r.agreement_circle : null };
+      });
+      return { items, total: rows.length, nextFrom: from + items.length < rows.length ? from + items.length : null };
+    }));
 
   server.tool(
     "list_my_tasks",
@@ -298,22 +419,20 @@ export function employeeServer(settings: EmployeeConfig, transport: typeof fetch
       reply(async () => {
         const c = row((await read(catalog + "/" + contractId + "/get")).item);
         const view = contract(c);
-        if (
-          view.id !== contractId ||
-          c.__deletedAt ||
-          !(owned(c, userId) || view.tasks.some((t) => t.performers.includes(userId)))
-        )
-          throw new ElmaError("ELMA_ACCESS_DENIED");
+        checkContract(c, contractId);
         const main = Array.isArray(c.contract_file) && c.contract_file.length === 1 && id(c.contract_file[0]);
         const attached = [...new Set(ids(c.additional_documents))];
         const [file, attachments, names, status] = await Promise.all([
-          main ? fileInfo(main) : null, Promise.all(attached.slice(0, 5).map(fileInfo)), performerNames(view.tasks),
+          main ? fileInfo(main) : null, Promise.all(attached.slice(0, 5).map(fileInfo)),
+          userNames([...new Set(view.tasks.flatMap(t => t.performers))]),
           statusLabel(c.__status, view.status),
         ]);
         return {
           ...view,
           status,
           version: file?.version ?? null,
+          exchange: { oneCIdPresent: Boolean(str(c.id_1c_uh)), oneCSyncAt: dateValue(c.syncdate_1c_uh),
+            diadocLinked: Boolean(str(c.link_to_a_document_in_diadoc)) || ids(c.diadoc_incoming).length > 0 },
           attachments: { total: attached.length, items: attachments.filter(f => f !== null) },
           tasks: view.tasks.map((t) => ({
             ...t,

@@ -64,11 +64,17 @@ describe("employee read profile", () => {
     });
     try {
       expect((await s.list()).tools.map((t) => t.name).sort()).toEqual([
+        "find_bond_issue",
+        "find_legal_counterparty",
+        "find_registered_letters",
         "get_contract",
         "get_task",
         "get_task_exits",
         "get_task_process",
+        "list_contract_addenda",
+        "list_contract_decisions",
         "list_my_contracts",
+        "list_my_powers",
         "list_my_tasks",
       ]);
       expect((await s.call("get_contract", { id: "not-an-id" })).error).toBeTruthy();
@@ -227,6 +233,102 @@ describe("employee read profile", () => {
       owner = colleague;
       expect((await s.call("get_contract", { id: doc })).error).toBe("ELMA_ACCESS_DENIED");
       expect(s.calls).toEqual([catalog + "/" + doc + "/get", catalog + "/" + doc + "/get"]);
+    } finally { await s.close(); }
+  });
+  it("searches only exact registered numbers, corporate INN or issue code under the personal bearer", async () => {
+    const registrations = [
+      { name: "find_registered_letters", args: { direction: "incoming", number: "Вх-1" }, app: "correspondence_all/incoming_letters",
+        field: "incoming_number", date: "date_of_registration", value: "Вх-1" },
+      { name: "find_registered_letters", args: { direction: "outgoing", number: "Исх-1" }, app: "correspondence_all/outgoing_letters",
+        field: "outgoing_number", date: "date_registration", value: "Исх-1" },
+      { name: "find_legal_counterparty", args: { inn: "0000000001" }, app: "_clients/_companies",
+        field: "_inn", date: "__statusChangedAt", value: "0000000001" },
+      { name: "find_bond_issue", args: { code: "4-01-12345-A" }, app: "bonds/bond_issue",
+        field: "issue_registration_number", date: "date_of_registration", value: "4-01-12345-A" },
+    ];
+    for (const test of registrations) {
+      let wrong = false;
+      const s = await session((path, body, auth) => {
+        expect(auth).toBe("Bearer synthetic-A");
+        if (path.endsWith("/settings/status")) return { statusItems: [{ id: 7, name: "Зарегистрировано" }] };
+        expect(path).toBe("/pub/v1/app/" + test.app + "/list");
+        expect(body).toMatchObject({ from: 1, size: 1, active: true, fields: { [test.date]: true, [test.field]: true } });
+        expect(Object.keys(body.fields)).not.toContain("__name");
+        const filter = { eq: [{ field: test.field }, { const: test.value }] };
+        if (test.name === "find_bond_issue") expect(body.filter.or).toContainEqual(filter);
+        else expect(body.filter).toEqual(filter);
+        return { result: { result: [{ __id: doc, [test.field]: wrong ? "other" : test.value,
+          [test.date]: "2026-11-25", __status: { status: 7 }, __name: "Private", personal_phone: "private" }], total: 3 } };
+      });
+      try {
+        const args = { ...test.args, from: 1, size: 1 };
+        expect(await s.call(test.name, args)).toEqual({ items: [{ id: doc, number: test.value, date: "2026-11-25",
+          status: test.name === "find_bond_issue" ? null : "Зарегистрировано" }], total: 3, nextFrom: 2 });
+        wrong = true;
+        expect((await s.call(test.name, args)).error).toBe("ELMA_RESPONSE_INVALID");
+      } finally { await s.close(); }
+    }
+    const s = await session(() => { throw Error("unexpected"); });
+    try {
+      for (const [name, args] of [["find_legal_counterparty", { inn: "000000000001" }],
+        ["find_registered_letters", { direction: "incoming", number: "*" }],
+        ["find_bond_issue", { code: "" }]] as const) expect((await s.call(name, args)).error).toBeTruthy();
+      expect(s.calls).toEqual([]);
+    } finally { await s.close(); }
+  });
+  it("rejects stale or foreign power assignments, and addenda without their declared accessible parent", async () => {
+    let state = "assignment", parent = doc, owner = actor;
+    const s = await session((path, body) => {
+      if (path.includes("procuratory")) {
+        expect(body.filter.or).toEqual([{ tf: { __createdBy: actor } }, { tf: { __tasks_performers: actor } }]);
+        return { result: { total: 1, result: [{ __id: doc, __tasks_performers: [actor],
+          __tasks: [{ performers: [actor], state }], registration_number: "P-1" }] } };
+      }
+      if (path === catalog + "/list") {
+        expect(body.ids).toEqual([doc]);
+        return { result: { total: 1, result: [{ __id: doc, __createdBy: owner }] } };
+      }
+      expect(path).toBe("/pub/v1/app/contract_management/additional_docs/list");
+      expect(body.filter).toEqual({ tf: { related_contract: doc } });
+      return { result: { total: 1, result: [{ __id: taskId, related_contract: [parent], registration_number: "A-1" }] } };
+    });
+    try {
+      expect((await s.call("list_my_powers")).items[0].number).toBe("P-1");
+      state = "closed";
+      expect((await s.call("list_my_powers")).error).toBe("ELMA_ACCESS_DENIED");
+      expect((await s.call("list_contract_addenda", { id: doc })).items[0].number).toBe("A-1");
+      parent = file;
+      expect((await s.call("list_contract_addenda", { id: doc })).error).toBe("ELMA_ACCESS_DENIED");
+      owner = colleague;
+      const before = s.calls.length;
+      expect((await s.call("list_contract_addenda", { id: doc })).error).toBe("ELMA_ACCESS_DENIED");
+      expect(s.calls.slice(before)).toEqual([catalog + "/list"]);
+    } finally { await s.close(); }
+  });
+  it("pages personal contract decisions, resolving only actors in the requested page and withholding comments", async () => {
+    let table: unknown = { rows: [
+      { date: "2026-11-23", resolution: "На доработку", comment: "private details", user: [actor], agreement_circle: 1 },
+      { date: "2026-11-24", resolution: "Согласовано", user: [colleague], agreement_circle: 2 },
+    ] };
+    const s = await session((path, body) => {
+      if (path === catalog + "/list") {
+        expect(body.fields.approval_table).toBe(true);
+        return { result: { total: 1, result: [{ __id: doc, responsible: [actor], approval_table: table }] } };
+      }
+      expect(path).toBe("/pub/v1/user/list");
+      expect(body.ids).toHaveLength(1);
+      return { result: { result: [{ __id: body.ids[0], fullname: { firstname: "Test" }, email: "private" }] } };
+    });
+    try {
+      const args = { id: doc, from: 0, size: 1 };
+      expect(await s.call("list_contract_decisions", args)).toEqual({ total: 2, nextFrom: 1,
+        items: [{ date: "2026-11-24", resolution: "Согласовано", isMine: false, actorNames: ["Test"], hasComment: false, round: 2 }] });
+      expect((await s.call("list_contract_decisions", { ...args, from: 1 })).items).toEqual([
+        { date: "2026-11-23", resolution: "На доработку", isMine: true, actorNames: ["Test"], hasComment: true, round: 1 }]);
+      table = { rows: [] };
+      expect(await s.call("list_contract_decisions", args)).toEqual({ total: 0, nextFrom: null, items: [] });
+      table = undefined;
+      expect((await s.call("list_contract_decisions", args)).error).toBe("ELMA_RESPONSE_INVALID");
     } finally { await s.close(); }
   });
   it("rechecks assignment before task exits or process detail", async () => {
