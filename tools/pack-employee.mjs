@@ -28,7 +28,7 @@ try {
     join(stage, "package.json"),
     JSON.stringify(
       {
-        name: "@svoi/elma365-employee-mcp",
+        name: "@svoi/elma365-employee-dev2-mcp",
         version: "0.3.0",
         private: true,
         type: "module",
