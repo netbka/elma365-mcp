@@ -29,6 +29,18 @@ describe("tools", () => {
       expect(parsed.result[0].__name).toBe("Item 1");
     });
 
+    it.each([{}, { from: 0 }, { size: 1 }, { from: 25, size: 10 }])(
+      "get_app_items sends pagination in the public API's single JSON query parameter: %j", async (page) => {
+        const spy = mockFetch({ result: [] });
+        await handleGetAppItems({ namespace: "catalog", code: "dictionary", ...page });
+        const [url, options] = spy.mock.calls[0];
+        expect(options?.method).toBe("GET");
+        const params = new URL(String(url)).searchParams;
+        expect([...params.keys()]).toEqual(["query"]);
+        expect(JSON.parse(params.get("query")!)).toEqual(page);
+      },
+    );
+
     it("create_item sends data", async () => {
       const spy = mockFetch({ __id: "new-id" });
       const result = await handleCreateItem({ namespace: "hr", code: "candidates", data: { name: "John" } });
