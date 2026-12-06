@@ -59,8 +59,10 @@ describe("tools", () => {
     it("get_tasks with pagination", async () => {
       const spy = mockFetch({ result: [] });
       await handleGetTasks({ from: 10, size: 5 });
-      expect(String(spy.mock.calls[0][0])).toContain("from=10");
-      expect(String(spy.mock.calls[0][0])).toContain("size=5");
+      const [url, options] = spy.mock.calls[0];
+      expect(new URL(String(url)).pathname).toBe("/pub/v1/tasks/list");
+      expect(options?.method).toBe("POST");
+      expect(JSON.parse(String(options?.body))).toEqual({ from: 10, size: 5 });
     });
   });
 

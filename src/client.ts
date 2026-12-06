@@ -38,8 +38,9 @@ export async function elmaRequest(
 ): Promise<unknown> {
   const token = getToken();
   const baseUrl = getBaseUrl();
+  const attempts = method === "GET" ? MAX_RETRIES : 1;
 
-  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+  for (let attempt = 1; attempt <= attempts; attempt++) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT);
 
@@ -48,6 +49,7 @@ export async function elmaRequest(
     try {
       const response = await fetch(`${baseUrl}/${endpoint}${query}`, {
         method,
+        redirect: "error",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
@@ -55,14 +57,14 @@ export async function elmaRequest(
         ...(body ? { body: JSON.stringify(body) } : {}),
         signal: controller.signal,
       });
-      clearTimeout(timer);
-
       if (response.ok) {
         const text = await response.text();
-        return text ? JSON.parse(text) : { success: true };
+        const result = text ? JSON.parse(text) : { success: true };
+        if (result?.success === false) throw new Error(String(result.error || "ELMA365 отклонила запрос"));
+        return result;
       }
 
-      if ((response.status === 429 || response.status >= 500) && attempt < MAX_RETRIES) {
+      if ((response.status === 429 || response.status >= 500) && attempt < attempts) {
         const delay = Math.min(1000 * 2 ** (attempt - 1), 8000);
         console.error(`[elma365-mcp] ${response.status}, повтор через ${delay}мс (${attempt}/${MAX_RETRIES})`);
         await new Promise(r => setTimeout(r, delay));
@@ -72,12 +74,13 @@ export async function elmaRequest(
       const errBody = await response.text().catch(() => "");
       throw new Error(`ELMA365 HTTP ${response.status}: ${response.statusText}${errBody ? ` — ${errBody}` : ""}`);
     } catch (error) {
-      clearTimeout(timer);
-      if (error instanceof DOMException && error.name === "AbortError" && attempt < MAX_RETRIES) {
+      if (error instanceof DOMException && error.name === "AbortError" && attempt < attempts) {
         console.error(`[elma365-mcp] Таймаут, повтор (${attempt}/${MAX_RETRIES})`);
         continue;
       }
       throw error;
+    } finally {
+      clearTimeout(timer);
     }
   }
   throw new Error("ELMA365 API: все попытки исчерпаны");

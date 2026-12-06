@@ -1,8 +1,8 @@
 {
   "mcpServers": {
     "elma365": {
-      "command": "npx",
-      "args": ["-y", "@theyahia/elma365-mcp"],
+      "command": "node",
+      "args": ["dist/index.js"],
       "env": {
         "ELMA365_DOMAIN": "",
         "ELMA365_TOKEN": ""

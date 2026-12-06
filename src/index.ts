@@ -2,8 +2,8 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { getAppItemsSchema, handleGetAppItems, createItemSchema, handleCreateItem } from "./tools/app-items.js";
-import { getTasksSchema, handleGetTasks } from "./tools/tasks.js";
+import { getAppItemsSchema, handleGetAppItems, createItemSchema, handleCreateItem, registerItemActions } from "./tools/app-items.js";
+import { getTasksSchema, handleGetTasks, registerTaskActions } from "./tools/tasks.js";
 import { getProcessesSchema, handleGetProcesses, startProcessSchema, handleStartProcess } from "./tools/processes.js";
 import { getUsersSchema, handleGetUsers, getUserByIdSchema, handleGetUserById } from "./tools/users.js";
 import { getCommentsSchema, handleGetComments, addCommentSchema, handleAddComment } from "./tools/comments.js";
@@ -18,8 +18,9 @@ import {
   handleSetWidgetScript,
 } from "./tools/designer.js";
 import { startHttpTransport } from "./transport/http.js";
+import { registerProcessDesigner } from "./tools/process-designer.js";
+import { registerMenuTools } from "./tools/menu.js";
 
-const TOOL_COUNT = 13;
 
 export function createServer(): McpServer {
   const server = new McpServer({
@@ -42,7 +43,9 @@ export function createServer(): McpServer {
     async (params) => ({ content: [{ type: "text", text: await handleCreateItem(params) }] }),
   );
 
+  registerItemActions(server);
   // --- Tasks ---
+  registerTaskActions(server);
   server.tool(
     "get_tasks",
     "Получить список BPM-задач ELMA365.",
@@ -96,6 +99,8 @@ export function createServer(): McpServer {
   );
 
   // --- Designer (widget script push, via headless browser) ---
+  registerProcessDesigner(server);
+  registerMenuTools(server);
   server.tool(
     "get_widget",
     "Прочитать текущее состояние виджета/формы в App Designer: version, draft, clientScripts/serverScripts. Требует ELMA365_DESIGNER_EMAIL/PASSWORD (отдельная авторизация от Bearer-токена, через реальную сессию Дизайнера).",
@@ -141,9 +146,9 @@ async function main() {
     const transport = new StdioServerTransport();
     await server.connect(transport);
     console.error(
-      `[elma365-mcp] Сервер запущен (stdio). ${TOOL_COUNT} инструментов. `
+      "[elma365-mcp] Сервер запущен (stdio). "
       + "Требуется ELMA365_DOMAIN + ELMA365_TOKEN. "
-      + "Инструменты get_widget/get_widget_history/get_widget_version/set_widget_script дополнительно требуют ELMA365_DESIGNER_EMAIL + ELMA365_DESIGNER_PASSWORD.",
+      + "Для Конструктора нужны ELMA365_DESIGNER_EMAIL и ELMA365_DESIGNER_PASSWORD.",
     );
   }
 }
