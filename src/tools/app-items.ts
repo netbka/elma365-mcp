@@ -15,14 +15,17 @@ export async function handleGetAppItems(params: z.infer<typeof getAppItemsSchema
   return JSON.stringify(result, null, 2);
 }
 
+const isRecord = (value: unknown) => typeof value === "object" && value !== null && !Array.isArray(value);
+
 export const createItemSchema = z.object({
   namespace: z.string().describe("Пространство имён приложения (namespace)"),
   code: z.string().describe("Код приложения"),
-  data: z.record(z.unknown()).describe("Данные нового элемента (поля приложения)"),
+  data: z.record(z.unknown()).describe("Коды полей и значения нового элемента. Обёртка context допустима, но не нужна"),
 });
 
 export async function handleCreateItem(params: z.infer<typeof createItemSchema>): Promise<string> {
-  const result = await elmaRequest("POST", `app/${params.namespace}/${params.code}/create`, params.data);
+  const result = await elmaRequest("POST", `app/${params.namespace}/${params.code}/create`,
+    isRecord(params.data.context) ? params.data : { context: params.data });
   return JSON.stringify(result, null, 2);
 }
 
