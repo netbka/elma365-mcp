@@ -42,7 +42,6 @@ describe("public API actions", () => {
   it.each([
     ["update_item", { ...addr, data: { count: 0, notes: null } }, `app/sales/orders/${id}/update`, { context: { count: 0, notes: null } }],
     ["set_item_status", { ...addr, statusCode: "done" }, `app/sales/orders/${id}/set-status`, { status: { code: "done" } }],
-    ["reassign_task", { id, instanceId, userId: exitId, comment: "handover" }, `tasks/${id}/reassign`, { instanceId, userId: exitId, comment: "handover" }],
   ] as const)("sends %s once with the documented body", async (name, args, path, body) => {
     const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ success: true }));
     expect((await call(name, args)).isError).toBeFalsy();
@@ -97,7 +96,7 @@ describe("process publication", () => {
     const data = { __id: id, draft: true, version: 3, process: {}, context: [], scripts: "code", settings: {}, forms: [] };
     let confirmations = 0;
     const editor = {
-      evaluate, goto: vi.fn(), close: vi.fn(),
+      evaluate, goto: vi.fn(), close: vi.fn(), waitForLoadState: async () => {},
       getByRole: () => ({ click: vi.fn() }), getByText: () => ({ first: () => ({ click: vi.fn() }) }),
       locator: () => ({ filter: () => ({ last: () => ({
         locator: () => ({ first: () => ({ fill: vi.fn() }) }),

@@ -1,29 +1,35 @@
 import { z } from "zod";
 import { elmaRequest } from "../client.js";
+import { codeSegment } from "../designer/api.js";
 
 export const getProcessesSchema = z.object({
-  from: z.number().optional().describe("Смещение для пагинации (по умолчанию 0)"),
-  size: z.number().optional().describe("Количество процессов (по умолчанию 50)"),
+  namespace: codeSegment.describe("Код раздела, например contract_management"),
+  appCode: codeSegment.optional().describe("Код приложения, если нужны только его процессы"),
 });
 
-export async function handleGetProcesses(params: z.infer<typeof getProcessesSchema>): Promise<string> {
-  const queryParams: Record<string, string> = {};
-  if (params.from !== undefined) queryParams.from = String(params.from);
-  if (params.size !== undefined) queryParams.size = String(params.size);
+const processList = z.object({ result: z.object({ result: z.array(z.record(z.unknown())).nullable(), total: z.number() }) });
 
-  const result = await elmaRequest("GET", "bpm/process", undefined, queryParams);
-  return JSON.stringify(result, null, 2);
+export async function handleGetProcesses(params: z.infer<typeof getProcessesSchema>): Promise<string> {
+  const app = params.appCode ? `/apps/${encodeURIComponent(params.appCode)}` : "";
+  const reply = await elmaRequest("GET", `scheme/namespaces/${encodeURIComponent(params.namespace)}${app}/processes`);
+  const { result } = processList.parse(reply);
+  return JSON.stringify({ total: result.total, processes: result.result ?? [] }, null, 2);
 }
 
 export const startProcessSchema = z.object({
-  code: z.string().describe("Код бизнес-процесса для запуска"),
+  namespace: codeSegment.describe("Раздел процесса из get_processes. Для процесса приложения — раздел.приложение, например contract_management.contracts"),
+  code: codeSegment.describe("Код процесса"),
   context: z.record(z.unknown()).optional().describe("Контекст запуска (входные параметры процесса)"),
 });
 
-export async function handleStartProcess(params: z.infer<typeof startProcessSchema>): Promise<string> {
-  const body: Record<string, unknown> = {};
-  if (params.context) body.context = params.context;
+const started = z.object({ context: z.object({ __id: z.string().uuid(), __state: z.string().optional() }).passthrough() });
 
-  const result = await elmaRequest("POST", `bpm/process/${params.code}/start`, body);
-  return JSON.stringify(result, null, 2);
+export async function handleStartProcess({ namespace, code, context }: z.infer<typeof startProcessSchema>): Promise<string> {
+  const reply = await elmaRequest("POST",
+    `bpm/template/${encodeURIComponent(namespace)}/${encodeURIComponent(code)}/run`, { context: context ?? {} });
+  const run = started.safeParse(reply);
+  if (!run.success) {
+    throw new Error("ELMA приняла запуск, но не вернула идентификатор экземпляра. Не запускайте повторно: проверьте список запусков.");
+  }
+  return JSON.stringify({ instanceId: run.data.context.__id, namespace, code, state: run.data.context.__state }, null, 2);
 }
