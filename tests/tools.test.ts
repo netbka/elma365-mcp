@@ -68,16 +68,30 @@ describe("tools", () => {
 
   describe("processes", () => {
     it("get_processes returns list", async () => {
-      mockFetch({ result: [{ id: "p1", name: "Approval" }] });
-      const result = await handleGetProcesses({});
-      expect(JSON.parse(result).result[0].name).toBe("Approval");
+      const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+        Response.json({ success: true, result: { result: [{ code: "approval" }], total: 1 } }));
+      const result = await handleGetProcesses({ namespace: "sales" });
+      expect(JSON.parse(result)).toEqual({ total: 1, processes: [{ code: "approval" }] });
+      await handleGetProcesses({ namespace: "sales", appCode: "orders" });
+      expect(spy.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+        "/pub/v1/scheme/namespaces/sales/processes", "/pub/v1/scheme/namespaces/sales/apps/orders/processes"]);
+      expect(spy.mock.calls[0][1]?.method).toBe("GET");
     });
 
     it("start_process sends code and context", async () => {
-      const spy = mockFetch({ id: "instance-1", status: "started" });
-      const result = await handleStartProcess({ code: "approval", context: { amount: 5000 } });
-      expect(JSON.parse(result).status).toBe("started");
-      expect(String(spy.mock.calls[0][0])).toContain("bpm/process/approval/start");
+      const instanceId = "80000000-0000-4000-8000-000000000001";
+      const spy = mockFetch({ success: true, context: { __id: instanceId, __state: "exec" } });
+      const result = await handleStartProcess({ namespace: "sales.orders", code: "approval", context: { amount: 5000 } });
+      expect(JSON.parse(result).instanceId).toBe(instanceId);
+      expect(new URL(String(spy.mock.calls[0][0])).pathname).toBe("/pub/v1/bpm/template/sales.orders/approval/run");
+      expect(spy.mock.calls[0][1]?.method).toBe("POST");
+      expect(JSON.parse(String(spy.mock.calls[0][1]?.body))).toEqual({ context: { amount: 5000 } });
+    });
+
+    it("start_process reports an accepted start without an id and never repeats it", async () => {
+      const spy = mockFetch({ success: true, context: {} });
+      await expect(handleStartProcess({ namespace: "sales", code: "approval" })).rejects.toThrow("Не запускайте повторно");
+      expect(spy).toHaveBeenCalledTimes(1);
     });
   });
 

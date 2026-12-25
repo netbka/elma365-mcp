@@ -32,6 +32,15 @@ tools:
   - get_tasks
   - get_processes
   - start_process
+  - list_process_instances
+  - interrupt_process_instance
+  - get_process_runtime
+  - rebuild_process
+  - get_user_substitutions
+  - list_doc_templates
+  - get_doc_template
+  - download_doc_template
+  - replace_doc_template
   - get_users
   - get_user_by_id
   - get_comments

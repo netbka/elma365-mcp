@@ -19,6 +19,9 @@ import {
 } from "./tools/designer.js";
 import { startHttpTransport } from "./transport/http.js";
 import { registerProcessDesigner } from "./tools/process-designer.js";
+import { registerInstanceTools } from "./tools/instances.js";
+import { registerSubstitutionTools } from "./tools/substitutions.js";
+import { registerDocTemplateTools } from "./tools/doc-templates.js";
 import { registerMenuTools } from "./tools/menu.js";
 
 
@@ -46,6 +49,7 @@ export function createServer(): McpServer {
   registerItemActions(server);
   // --- Tasks ---
   registerTaskActions(server);
+  registerSubstitutionTools(server);
   server.tool(
     "get_tasks",
     "Получить список BPM-задач ELMA365.",
@@ -56,17 +60,19 @@ export function createServer(): McpServer {
   // --- Processes ---
   server.tool(
     "get_processes",
-    "Получить список бизнес-процессов ELMA365.",
+    "Получить список бизнес-процессов раздела или приложения ELMA365.",
     getProcessesSchema.shape,
     async (params) => ({ content: [{ type: "text", text: await handleGetProcesses(params) }] }),
   );
 
   server.tool(
     "start_process",
-    "Запустить бизнес-процесс ELMA365 по коду.",
+    "Запустить бизнес-процесс ELMA365 по разделу и коду. Возвращает идентификатор экземпляра.",
     startProcessSchema.shape,
     async (params) => ({ content: [{ type: "text", text: await handleStartProcess(params) }] }),
   );
+
+  registerInstanceTools(server);
 
   // --- Users ---
   server.tool(
@@ -101,6 +107,7 @@ export function createServer(): McpServer {
   // --- Designer (widget script push, via headless browser) ---
   registerProcessDesigner(server);
   registerMenuTools(server);
+  registerDocTemplateTools(server);
   server.tool(
     "get_widget",
     "Прочитать текущее состояние виджета/формы в App Designer: version, draft, clientScripts/serverScripts. Требует ELMA365_DESIGNER_EMAIL/PASSWORD (отдельная авторизация от Bearer-токена, через реальную сессию Дизайнера).",

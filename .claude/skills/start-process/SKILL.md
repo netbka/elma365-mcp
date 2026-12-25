@@ -1,7 +1,7 @@
 ---
 name: skill-start-process
 description: "Запусти бизнес-процесс — запуск процесса ELMA365 по коду"
-argument-hint: <код_процесса> [параметры]
+argument-hint: <раздел> <код_процесса> [параметры]
 allowed-tools:
   - Bash
   - Read
@@ -13,9 +13,9 @@ allowed-tools:
 
 ## Алгоритм
 
-1. Получи код процесса от пользователя
+1. Получи раздел и код процесса. Если известен только раздел, найди код через `get_processes`
 2. Если нужно — запроси входные параметры
-3. Вызови `start_process` с кодом и контекстом
+3. Вызови `start_process` с разделом (`namespace`), кодом и контекстом
 4. Покажи результат запуска
 
 ## Формат ответа
@@ -23,15 +23,16 @@ allowed-tools:
 ```
 ## Процесс запущен
 
+- Раздел: sales
 - Код: approval_flow
 - ID экземпляра: abc-123-def
-- Статус: Запущен
+- Состояние: exec
 - Контекст: { "amount": 50000 }
 ```
 
 ## Примеры
 
 ```
-/skill-start-process approval_flow
-/skill-start-process onboarding {"employee": "Иванов"}
+/skill-start-process sales approval_flow
+/skill-start-process hr onboarding {"employee": "Иванов"}
 ```
