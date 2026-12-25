@@ -45,7 +45,13 @@ describe("tools", () => {
       const spy = mockFetch({ __id: "new-id" });
       const result = await handleCreateItem({ namespace: "hr", code: "candidates", data: { name: "John" } });
       expect(JSON.parse(result).__id).toBe("new-id");
-      expect(spy.mock.calls[0][1]?.body).toContain('"name":"John"');
+      expect(JSON.parse(String(spy.mock.calls[0][1]?.body))).toEqual({ context: { name: "John" } });
+    });
+
+    it("create_item keeps an explicit context wrapper", async () => {
+      const spy = mockFetch({ __id: "new-id" });
+      await handleCreateItem({ namespace: "hr", code: "candidates", data: { context: { name: "John" } } });
+      expect(JSON.parse(String(spy.mock.calls[0][1]?.body))).toEqual({ context: { name: "John" } });
     });
   });
 
@@ -112,17 +118,22 @@ describe("tools", () => {
 
   describe("comments", () => {
     it("get_comments returns comment list", async () => {
-      const spy = mockFetch({ result: [{ __id: "c1", text: "Hello" }] });
+      const spy = mockFetch({ result: [{ id: "c1", body: "Hello" }], total: 1, success: true });
       const result = await handleGetComments({ namespace: "deals", code: "crm", itemId: "item-1" });
-      expect(JSON.parse(result).result[0].text).toBe("Hello");
-      expect(String(spy.mock.calls[0][0])).toContain("app/deals/crm/item-1/comment/list");
+      expect(JSON.parse(result).result[0].body).toBe("Hello");
+      const [url, options] = spy.mock.calls[0];
+      expect(new URL(String(url)).pathname).toBe("/pub/v1/feed/deals/crm/item-1/message/list");
+      expect(options?.method).toBe("POST");
+      expect(JSON.parse(String(options?.body))).toEqual({ from: 0, size: 50 });
     });
 
     it("add_comment sends text", async () => {
-      const spy = mockFetch({ __id: "c2" });
+      const spy = mockFetch({ messageId: "c2", success: true });
       const result = await handleAddComment({ namespace: "hr", code: "emp", itemId: "e1", text: "Note" });
-      expect(JSON.parse(result).__id).toBe("c2");
-      expect(spy.mock.calls[0][1]?.body).toContain('"text":"Note"');
+      expect(JSON.parse(result).messageId).toBe("c2");
+      const [url, options] = spy.mock.calls[0];
+      expect(new URL(String(url)).pathname).toBe("/pub/v1/feed/hr/emp/e1/message");
+      expect(JSON.parse(String(options?.body))).toEqual({ body: "Note" });
     });
   });
 });

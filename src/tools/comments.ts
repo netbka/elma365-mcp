@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { elmaRequest } from "../client.js";
 
+// ELMA keeps card comments as messages of the card's activity feed.
+const feedPath = (item: { namespace: string; code: string; itemId: string }) =>
+  `feed/${encodeURIComponent(item.namespace)}/${encodeURIComponent(item.code)}/${encodeURIComponent(item.itemId)}/message`;
+
 export const getCommentsSchema = z.object({
   namespace: z.string().describe("Пространство имён приложения"),
   code: z.string().describe("Код приложения"),
@@ -10,16 +14,7 @@ export const getCommentsSchema = z.object({
 });
 
 export async function handleGetComments(params: z.infer<typeof getCommentsSchema>): Promise<string> {
-  const queryParams: Record<string, string> = {};
-  if (params.from !== undefined) queryParams.from = String(params.from);
-  if (params.size !== undefined) queryParams.size = String(params.size);
-
-  const result = await elmaRequest(
-    "GET",
-    `app/${params.namespace}/${params.code}/${params.itemId}/comment/list`,
-    undefined,
-    queryParams,
-  );
+  const result = await elmaRequest("POST", `${feedPath(params)}/list`, { from: params.from ?? 0, size: params.size ?? 50 });
   return JSON.stringify(result, null, 2);
 }
 
@@ -31,10 +26,6 @@ export const addCommentSchema = z.object({
 });
 
 export async function handleAddComment(params: z.infer<typeof addCommentSchema>): Promise<string> {
-  const result = await elmaRequest(
-    "POST",
-    `app/${params.namespace}/${params.code}/${params.itemId}/comment`,
-    { text: params.text },
-  );
+  const result = await elmaRequest("POST", feedPath(params), { body: params.text });
   return JSON.stringify(result, null, 2);
 }
