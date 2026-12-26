@@ -15,7 +15,11 @@ export async function handleGetAppItems(params: z.infer<typeof getAppItemsSchema
   return JSON.stringify(result, null, 2);
 }
 
-const isRecord = (value: unknown) => typeof value === "object" && value !== null && !Array.isArray(value);
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** ELMA stores an unset field as null and an unset flag as null or false, so these never count as a lost value. */
+const isBlank = (value: unknown) => value === undefined || value === null || value === false || value === ""
+  || (Array.isArray(value) ? value.length === 0 : isRecord(value) && Object.keys(value).length === 0);
 
 export const createItemSchema = z.object({
   namespace: z.string().describe("Пространство имён приложения (namespace)"),
@@ -24,8 +28,20 @@ export const createItemSchema = z.object({
 });
 
 export async function handleCreateItem(params: z.infer<typeof createItemSchema>): Promise<string> {
-  const result = await elmaRequest("POST", `app/${params.namespace}/${params.code}/create`,
-    isRecord(params.data.context) ? params.data : { context: params.data });
+  const body = isRecord(params.data.context) ? params.data : { context: params.data };
+  const sent = body.context as Record<string, unknown>;
+  const result = await elmaRequest("POST", `app/${params.namespace}/${params.code}/create`, body);
+  const item = isRecord(result) ? result.item : undefined;
+  if (!isRecord(item)) {
+    const reply = isRecord(result) ? result : { result };
+    return JSON.stringify({ ...reply, fieldCheck: "не выполнена: ELMA не вернула карточку, перечитайте её" }, null, 2);
+  }
+  // ELMA answers success and silently drops a field it does not know or cannot accept.
+  const lost = Object.keys(sent).filter(key => !isBlank(sent[key]) && isBlank(item[key]));
+  if (lost.length) {
+    throw new Error(`Карточка создана (id ${String(item.__id)}), но поля не записались: ${lost.join(", ")}. `
+      + "Не создавайте её повторно: проверьте коды полей и формат значений и дополните карточку через update_item.");
+  }
   return JSON.stringify(result, null, 2);
 }
 

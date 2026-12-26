@@ -53,6 +53,27 @@ describe("tools", () => {
       await handleCreateItem({ namespace: "hr", code: "candidates", data: { context: { name: "John" } } });
       expect(JSON.parse(String(spy.mock.calls[0][1]?.body))).toEqual({ context: { name: "John" } });
     });
+
+    it("create_item returns the card when every sent field was stored", async () => {
+      const item = { __id: "new-id", name: "John", count: 0, kind: { code: "a", name: "A" }, flag: null, note: null, extra: null };
+      mockFetch({ success: true, item });
+      const data = { name: "John", count: 0, kind: { code: "a" }, flag: false, note: "", list: [], nothing: null };
+      expect(JSON.parse(await handleCreateItem({ namespace: "hr", code: "candidates", data })).item).toEqual(item);
+    });
+
+    it.each([false, true])("create_item names lost fields and the created id, and sends once (wrapped: %s)", async (wrapped) => {
+      const spy = mockFetch({ success: true, item: { __id: "new-id", name: "John", phone: null, tags: [], flag: false } });
+      const data = { name: "John", phone: "1", tags: ["a"], flag: true, typo: "x" };
+      await expect(handleCreateItem({ namespace: "hr", code: "candidates", data: wrapped ? { context: data } : data }))
+        .rejects.toThrow(/id new-id.*не записались: phone, tags, flag, typo\./);
+      expect(spy).toHaveBeenCalledTimes(1);
+    });
+
+    it("create_item says that the check was not done when ELMA returns no card", async () => {
+      mockFetch({ success: true });
+      expect(JSON.parse(await handleCreateItem({ namespace: "hr", code: "candidates", data: { name: "John" } })).fieldCheck)
+        .toContain("не выполнена");
+    });
   });
 
   describe("tasks", () => {
