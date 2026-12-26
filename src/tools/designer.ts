@@ -188,7 +188,7 @@ export async function handleGetWidgetVersion(params: z.infer<typeof getWidgetVer
   // A revision belongs to one widget. Never attach another object's body or
   // author merely because the caller supplied a valid native row identifier.
   if (!version || typeof version !== "object" || version.__id !== params.revisionId
-      || version.widgetId !== widget.__id || !Number.isSafeInteger(version.version) || version.version < 1) {
+      || version.widgetId !== widget.__id || !Number.isSafeInteger(version.version) || version.version < 0) {
     throw new Error("Historical revision identity does not match the requested widget");
   }
   return JSON.stringify(version, null, 2);
