@@ -29,11 +29,16 @@ describe("native historical widget body", () => {
   });
 
   it.each([null, {}, { ...native, __id: widgetId }, { ...native, widgetId: revisionId },
-    { ...native, version: "3" }, { ...native, version: 0 }, { ...native, version: 1.5 }])
+    { ...native, version: "3" }, { ...native, version: -1 }, { ...native, version: 1.5 }])
     ("refuses foreign or malformed revision evidence: %j", async body => {
       browser(body);
       await expect(handleGetWidgetVersion(params)).rejects.toThrow("Historical revision identity does not match");
     });
+
+  it("reads version 0, the row ELMA creates together with the widget", async () => {
+    browser({ ...native, version: 0 });
+    expect(JSON.parse(await handleGetWidgetVersion(params)).version).toBe(0);
+  });
 
   it("does not request historical data when current widget identity is unavailable", async () => {
     const fetch = browser(native, {});
